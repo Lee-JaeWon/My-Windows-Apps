@@ -1,13 +1,13 @@
 {
-  "tag": "my-windows-apps-setup-v1.0.22",
-  "title": "My Windows Apps Setup v1.0.22",
-  "source_url": "https://github.com/sangh0Kim/My-Windows-Apps/releases/download/my-windows-apps-setup-v1.0.22/My.Windows.Apps.Setup.exe",
-  "sha256": "1e11df15a91b87775f8f8d2e29abf1f2b66debadf2d60e1ddf269811921d7851",
+  "tag": "my-windows-apps-setup-v1.0.23",
+  "title": "My Windows Apps Setup v1.0.23",
+  "source_url": "https://github.com/sangh0Kim/My-Windows-Apps/releases/download/my-windows-apps-setup-v1.0.23/My.Windows.Apps.Setup.exe",
+  "sha256": "a8c3486b5ce1a11abecb70133bca20312e4623e5e8fec375595e5a21705c787d",
   "source_blobs": {
-    "apps/gpt-usage-tray/GPTUsageTray.cs": "ff099f8b6e976e9440c9fef0f1fe852c14175176",
+    "apps/gpt-usage-tray/GPTUsageTray.cs": "303964a94a627fc4b6a9624d8e99ffe10ee037f8",
     "build.ps1": "44ffa151622e41c342b19be8965ce4ba28aaff4e",
     "build-installer.ps1": "e18821cd0f98a012017afe839970898623f8e891",
-    "installer/MyWindowsAppsSetup.cs": "6c0b9a768b3d3f332106734802b36bc48592cdd1",
+    "installer/MyWindowsAppsSetup.cs": "e5bd6e115bffe10d1422066993c79e1179fcf761",
     "apps/gif-generator/GifMaker.cs": "a9af4711a3e3f5b3e297237da773d5666dba49e1",
     "apps/server-monitor/ServerMonitor.cs": "9e94d90c0b6239be6ef4dc9f17cbbc6694d1b01c"
   }
