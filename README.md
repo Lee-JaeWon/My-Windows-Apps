@@ -33,7 +33,7 @@ MP4 여러 개를 GIF로 변환하거나 MP4 재생 속도를 바꾸고, **WebM�
 **ChatGPT · Claude · Gemini**의 주간 남은 사용량(%)을 작업 표시줄 왼쪽에 나란히 표시하고 1분마다 갱신합니다.
 
 - AI마다 **색 점 + 숫자 + 남은 양 밑줄**로 구분하고, 20% 미만이면 숫자가 빨간색이 됩니다.
-- 각 AI를 누르면 그 AI의 **주간·5시간 한도**와 초기화 시각이 열립니다.
+- 각 AI를 누르면 그 AI의 **주간·5시간 한도**와 초기화 시각이 열립니다. Claude는 `주간 ⇄` 버튼으로 **Fable 한도**(주간의 절반)를 골라 작업 표시줄 숫자로 표시할 수 있습니다.
 - **이 PC에서 쓰지 않는 AI는 자동으로 빠지고** 나머지만 표시됩니다. 나중에 로그인하면 1분 안에 나타납니다.
 
 | AI | 표시하려면 |
@@ -42,7 +42,9 @@ MP4 여러 개를 GIF로 변환하거나 MP4 재생 속도를 바꾸고, **WebM�
 | Claude | **Claude Code CLI** 설치 후 로그인 (Claude 데스크톱 앱만으로는 표시되지 않음) |
 | Gemini | **Antigravity 앱** 설치 후 Google 계정으로 로그인 (앱이 켜져 있을 때 갱신) |
 
-<img src="docs/screenshots/gpt-usage-details.png" alt="GPT Usage Tray 상세 화면: 가상 주간 잔여량 65%, 5시간 잔여량 75%, 오른쪽 위 GPT·Claude·Gemini 전환 버튼" width="480">
+<img src="docs/screenshots/gpt-usage-details.png" alt="Claude 상세 화면: 가상 주간 잔여량 15%(빨간색), 5시간 잔여량 70%, 주간 줄 앞에 주간 ⇄ 버튼" width="400"> <img src="docs/screenshots/gpt-usage-details-fable.png" alt="주간 ⇄ 버튼을 누른 뒤의 Claude 상세 화면: Fable 잔여량 40%로 바뀐 줄과 큰 숫자" width="400">
+
+왼쪽: Claude 상세 화면 · 오른쪽: `주간 ⇄`를 눌러 Fable 사용량으로 바꾼 화면
 
 ## Windows 보안 경고가 나오면
 

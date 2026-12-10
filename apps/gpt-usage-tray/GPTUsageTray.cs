@@ -20,7 +20,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTitle("GPT Usage Tray")]
 [assembly: AssemblyProduct("GPT Usage Tray")]
 [assembly: AssemblyDescription("ChatGPT, Claude and Gemini usage in the Windows taskbar")]
-[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyVersion("1.5.3.0")]
 
 class UsageWindow {
     public string Name;
@@ -32,6 +32,8 @@ class UsageWindow {
 
 class UsageSnapshot {
     public List<UsageWindow> Windows=new List<UsageWindow>();
+    // Claude only: the Fable allowance, a share of the weekly total with its own percentage.
+    public UsageWindow Fable;
     public long? LifetimeTokens;
     public long? TodayTokens;
     public bool? Allowed;
@@ -255,6 +257,7 @@ static class ClaudeUsageReader {
         AddWindow(snapshot,Dict(Value(usage,"five_hour")),300);
         AddWindow(snapshot,Dict(Value(usage,"seven_day")),10080);
         snapshot.Windows.Sort(delegate(UsageWindow a,UsageWindow b){return Nullable.Compare(a.DurationMinutes,b.DurationMinutes);});
+        snapshot.Fable=ReadFable(usage);
         snapshot.Updated=DateTime.Now;return snapshot;
     }
 
@@ -262,9 +265,30 @@ static class ClaudeUsageReader {
         if(source==null||Value(source,"utilization")==null)return;
         var window=new UsageWindow {Used=Number(Value(source,"utilization")),DurationMinutes=minutes};
         window.Name=window.DurationMinutes.Value<=360?"단기":window.DurationMinutes.Value>=10000?"주간":FormatDuration(window.DurationMinutes.Value);
-        object reset=Value(source,"resets_at");DateTimeOffset resetAt;
-        if(reset!=null&&DateTimeOffset.TryParse(Convert.ToString(reset,CultureInfo.InvariantCulture),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out resetAt))window.ResetLocal=resetAt.LocalDateTime;
+        SetReset(window,Value(source,"resets_at"));
         snapshot.Windows.Add(window);
+    }
+
+    // The Fable allowance is listed under "limits" as a weekly_scoped entry whose scope names
+    // the Fable model; its percent is measured against Fable's own share of the weekly total.
+    static UsageWindow ReadFable(Dictionary<string,object> usage) {
+        var limits=Value(usage,"limits") as ArrayList;if(limits==null)return null;
+        foreach(object item in limits) {
+            var limit=Dict(item);
+            if(Convert.ToString(Value(limit,"kind"),CultureInfo.InvariantCulture)!="weekly_scoped")continue;
+            string model=Convert.ToString(Value(Dict(Value(Dict(Value(limit,"scope")),"model")),"display_name"),CultureInfo.InvariantCulture);
+            if(model.IndexOf("Fable",StringComparison.OrdinalIgnoreCase)<0)continue;
+            object percent=Value(limit,"percent")??Value(limit,"percent_precise");if(percent==null)continue;
+            var window=new UsageWindow {Name="Fable",Used=Number(percent),DurationMinutes=10080};
+            SetReset(window,Value(limit,"resets_at"));
+            return window;
+        }
+        return null;
+    }
+
+    static void SetReset(UsageWindow window,object reset) {
+        DateTimeOffset resetAt;
+        if(reset!=null&&DateTimeOffset.TryParse(Convert.ToString(reset,CultureInfo.InvariantCulture),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out resetAt))window.ResetLocal=resetAt.LocalDateTime;
     }
 
     static string FormatDuration(int minutes) {return minutes%1440==0?(minutes/1440)+"일":minutes%60==0?(minutes/60)+"시간":minutes+"분";}
@@ -374,6 +398,9 @@ class UsageProvider {
     public Func<bool> IsAvailable;public Func<UsageSnapshot> Reader;
     public bool Available,Loading;public UsageSnapshot Snapshot;public string Error;
     public Color Color {get{return AiColors.ColorFor(this);}}
+    // Claude can show its Fable allowance instead of the weekly total (switched in the details window).
+    public bool ShowsFable {get{return ClaudeWeekly.Fable&&Snapshot!=null&&Snapshot.Fable!=null;}}
+    public double? Remaining {get{return Snapshot==null?null:ShowsFable?(double?)Snapshot.Fable.Remaining:Snapshot.Remaining;}}
     public static List<UsageProvider> CreateAll() {
         return new List<UsageProvider> {
             new UsageProvider {Key="gpt",Name="GPT",Source="Codex",DefaultColor=Color.FromArgb(16,163,127),IsAvailable=CodexUsageReader.IsAvailable,Reader=CodexUsageReader.Read,
@@ -394,6 +421,13 @@ static class AiColors {
     public static void SetHue(string key,int? hue){if(hue.HasValue)hues[key]=hue.Value;else hues.Remove(key);}
     public static void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Settings));var lines=new List<string>();foreach(var pair in hues)lines.Add(pair.Key+"="+pair.Value);File.WriteAllLines(Settings,lines.ToArray());}catch{}}
     public static Color ColorFor(UsageProvider provider){int? hue=Hue(provider.Key);return hue.HasValue?WidgetColors.FromHue(hue.Value):provider.DefaultColor;}
+}
+
+static class ClaudeWeekly {
+    static readonly string Settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GPTUsageTray","claude-weekly.txt");
+    public static bool Fable;
+    static ClaudeWeekly(){try{Fable=File.ReadAllText(Settings).Trim()=="fable";}catch{}}
+    public static void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Settings));File.WriteAllText(Settings,Fable?"fable":"weekly");}catch{}}
 }
 
 static class WidgetColors {
@@ -451,10 +485,41 @@ class AiTabButton : Control {
     }
 }
 
+// Replaces the "주간" word on Claude's weekly row: each click switches between "주간" and "Fable".
+class WindowToggle : Control {
+    const int PadLeft=9,Gap=6,Glyph=9,PadRight=9;
+    bool hover;
+    public WindowToggle(){DoubleBuffered=true;TabStop=true;Cursor=Cursors.Hand;SetStyle(ControlStyles.StandardDoubleClick,false);BackColor=DetailsUi.Surface;ForeColor=DetailsUi.Text;Font=new Font("맑은 고딕",10,FontStyle.Bold);AccessibleRole=AccessibleRole.PushButton;AccessibleDescription="주간 전체와 Fable 사용량 전환";
+        // Fixed width for the longer label, so the percentage after it does not jump when switching.
+        int text=Math.Max(TextRenderer.MeasureText("주간",Font,Size.Empty,TextFormatFlags.NoPadding).Width,TextRenderer.MeasureText("Fable",Font,Size.Empty,TextFormatFlags.NoPadding).Width);
+        Size=new Size(PadLeft+text+2+Gap+Glyph+PadRight,24);}
+    protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);AccessibleName=Text;Invalidate();}
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Space){OnClick(EventArgs.Empty);e.Handled=true;}}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+        bool lit=hover||(Focused&&ShowFocusCues);
+        using(var p=DetailsUi.Round(new Rectangle(0,0,Width-1,Height-1),(Height-1)/2))using(var b=new SolidBrush(lit?Color.FromArgb(48,63,53):DetailsUi.Surface2))g.FillPath(b,p);
+        // Text and swap arrows are centered as a group, so both labels sit evenly in the fixed width.
+        int text=TextRenderer.MeasureText(g,Text,Font,Size.Empty,TextFormatFlags.NoPadding).Width,left=(Width-(text+Gap+Glyph))/2;
+        TextRenderer.DrawText(g,Text,Font,new Rectangle(left,0,text+2,Height),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.NoPadding);
+        // Small swap arrows: this label switches when clicked.
+        float x=left+text+Gap,y=Height/2f;
+        using(var pen=new Pen(lit?DetailsUi.Text:DetailsUi.Muted,1.5f)){pen.StartCap=pen.EndCap=LineCap.Round;
+            g.DrawLine(pen,x,y-2.5f,x+Glyph,y-2.5f);g.DrawLine(pen,x+Glyph,y-2.5f,x+Glyph-2.5f,y-5f);
+            g.DrawLine(pen,x+Glyph,y+2.5f,x,y+2.5f);g.DrawLine(pen,x,y+2.5f,x+2.5f,y+5f);}
+    }
+}
+
 class DetailsForm : Form {
     readonly System.Windows.Forms.Timer colorSaveTimer=new System.Windows.Forms.Timer {Interval=350};
-    public event EventHandler ColorsChanged;
+    // Raised when something the taskbar widget shows changes here (colors, Claude weekly/Fable).
+    public event EventHandler WidgetChanged;
     Label title,main,updated,colorHint;Panel windows;Button refresh;
+    readonly WindowToggle fableToggle=new WindowToggle();
     RadioButton brandColor,pickColor;WidgetHueSlider hue;bool syncing;
     readonly List<AiTabButton> tabs=new List<AiTabButton>();
     UsageProvider current;
@@ -482,6 +547,12 @@ class DetailsForm : Form {
         colorSaveTimer.Tick+=delegate{colorSaveTimer.Stop();AiColors.Save();};
         refresh=new Button {Text="지금 새로고침",Location=new Point(306,469),Size=new Size(150,40)};DetailsUi.Button(refresh);Controls.Add(refresh);
         refresh.Click+=delegate {if(RefreshRequested!=null)RefreshRequested(this,EventArgs.Empty);};
+        new ToolTip(){InitialDelay=400}.SetToolTip(fableToggle,"누를 때마다 주간 전체 ↔ Fable 사용량 전환\n작업표시줄의 Claude 숫자도 함께 바뀝니다");
+        fableToggle.Click+=delegate {
+            ClaudeWeekly.Fable=!ClaudeWeekly.Fable;ClaudeWeekly.Save();
+            bool focused=fableToggle.Focused;Render();if(focused)fableToggle.Focus();
+            if(WidgetChanged!=null)WidgetChanged(this,EventArgs.Empty);
+        };
         FormClosing+=delegate(object sender,FormClosingEventArgs e){if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
         ShowProvider(providers[0]);
     }
@@ -498,7 +569,7 @@ class DetailsForm : Form {
         colorHint.Text=picked.HasValue?"작업표시줄의 "+current.Name+" 점과 밑줄에 적용됩니다 · 자동 저장":current.Name+" 기본 색상을 사용합니다";
         syncing=false;
     }
-    void OnColorChanged(){SyncColors();foreach(var tab in tabs)tab.Invalidate();Render();colorSaveTimer.Stop();colorSaveTimer.Start();if(ColorsChanged!=null)ColorsChanged(this,EventArgs.Empty);}
+    void OnColorChanged(){SyncColors();foreach(var tab in tabs)tab.Invalidate();Render();colorSaveTimer.Stop();colorSaveTimer.Start();if(WidgetChanged!=null)WidgetChanged(this,EventArgs.Empty);}
     void Render() {
         var provider=current;refresh.Enabled=!provider.Loading;main.ForeColor=DetailsUi.Text;
         if(!provider.Available) {
@@ -519,15 +590,22 @@ class DetailsForm : Form {
     }
     void ShowError(string error){main.Text="사용량을 읽지 못했습니다";updated.Text=error;windows.Controls.Clear();AddUnavailableFiveHourRow();}
     void UpdateData(UsageSnapshot snapshot) {
-        double? remaining=snapshot.Remaining;
-        main.Text=remaining.HasValue?"주간 남은 사용량  "+remaining.Value.ToString("0")+"%":"사용량 정보 없음";
+        double? remaining=current.Remaining;
+        main.Text=remaining.HasValue?(current.ShowsFable?"Fable":"주간")+" 남은 사용량  "+remaining.Value.ToString("0")+"%":"사용량 정보 없음";
         if(remaining.HasValue&&remaining.Value<UsageProvider.WarningBelow)main.ForeColor=UsageProvider.Warning;
         updated.Text="마지막 갱신  "+snapshot.Updated.ToString("yyyy-MM-dd HH:mm:ss");
         windows.Controls.Clear();int y=14;
         bool hasFiveHour=snapshot.Windows.Exists(delegate(UsageWindow item){return item.DurationMinutes==300;});
         if(!hasFiveHour){AddUnavailableFiveHourRow();y+=64;}
-        foreach(var item in snapshot.Windows) {
-            var label=new Label {Text=(item.DurationMinutes==300?"5시간":item.Name)+"  "+item.Remaining.ToString("0")+"% 남음",Location=new Point(18,y),Size=new Size(205,24),ForeColor=DetailsUi.Text,BackColor=surface,Font=new Font("맑은 고딕",10,FontStyle.Bold)};windows.Controls.Add(label);
+        foreach(var window in snapshot.Windows) {
+            var item=window;string name=(item.DurationMinutes==300?"5시간":item.Name)+"  ";int x=18;
+            // Claude's weekly row: the "주간" word becomes a toggle, and the row shows Fable when chosen.
+            if(item.DurationMinutes==10080&&snapshot.Fable!=null) {
+                if(ClaudeWeekly.Fable)item=snapshot.Fable;
+                fableToggle.Text=ClaudeWeekly.Fable?"Fable":"주간";fableToggle.Location=new Point(18,y-3);windows.Controls.Add(fableToggle);
+                name="";x=18+fableToggle.Width+8;
+            }
+            var label=new Label {Text=name+item.Remaining.ToString("0")+"% 남음",Location=new Point(x,y),Size=new Size(223-x,24),ForeColor=DetailsUi.Text,BackColor=surface,Font=new Font("맑은 고딕",10,FontStyle.Bold)};windows.Controls.Add(label);
             string reset=item.ResetLocal.HasValue?"초기화 "+item.ResetLocal.Value.ToString("MM/dd HH:mm"):"";
             var resetLabel=new Label {Text=reset,Location=new Point(225,y),Size=new Size(186,24),TextAlign=ContentAlignment.MiddleRight,ForeColor=muted,BackColor=surface};windows.Controls.Add(resetLabel);
             windows.Controls.Add(new DetailsBar {Location=new Point(18,y+31),Size=new Size(393,10),Remaining=item.Remaining,BarColor=current.Color});y+=64;
@@ -630,7 +708,7 @@ class UsageWidgetForm : Form {
         using(var hitArea=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(hitArea,0,0,Width,Height);
         if(shown.Count==0)DrawChip(g,Pad,UsageProvider.Missing,null,"?",textColor);
         for(int i=0;i<shown.Count;i++) {
-            var provider=shown[i];double? value=provider.Snapshot==null?null:provider.Snapshot.Remaining;
+            var provider=shown[i];double? value=provider.Remaining;
             if(value.HasValue)value=Math.Max(0,Math.Min(100,value.Value));
             DrawChip(g,Pad+i*(ChipWidth+ChipGap),provider.Color,value,value.HasValue?Math.Round(value.Value).ToString("0"):"–",textColor);
         }
@@ -670,7 +748,7 @@ class UsageWidgetForm : Form {
         Color textColor=ReadTaskbarTextColor();
         // Keep only the last successful render's inputs, not a cached bitmap.
         var key=new StringBuilder(Size.ToString()+textColor.ToArgb());
-        foreach(var provider in shown)key.Append('|').Append(provider.Key).Append(provider.Color.ToArgb()).Append(':').Append(provider.Snapshot==null||!provider.Snapshot.Remaining.HasValue?"-":Math.Round(provider.Snapshot.Remaining.Value,1).ToString(CultureInfo.InvariantCulture));
+        foreach(var provider in shown)key.Append('|').Append(provider.Key).Append(provider.Color.ToArgb()).Append(':').Append(!provider.Remaining.HasValue?"-":Math.Round(provider.Remaining.Value,1).ToString(CultureInfo.InvariantCulture));
         if(key.ToString()==renderedKey)return;
         using(var bitmap=CreateGaugeBitmap(textColor)) {
             IntPtr screenDc=GetDC(IntPtr.Zero),memoryDc=CreateCompatibleDC(screenDc),hBitmap=bitmap.GetHbitmap(Color.FromArgb(0)),oldBitmap=IntPtr.Zero;
@@ -743,7 +821,7 @@ class UsageContext : ApplicationContext {
         }
     }
     void ShowDetails(UsageProvider provider) {
-        if(details==null){details=new DetailsForm(providers);details.RefreshRequested+=delegate{Refresh();};details.ColorsChanged+=delegate{widget.UpdateProviders(providers);};}
+        if(details==null){details=new DetailsForm(providers);details.RefreshRequested+=delegate{Refresh();};details.WidgetChanged+=delegate{widget.UpdateProviders(providers);};}
         if(provider==null)provider=details.Current.Available?details.Current:providers.Find(delegate(UsageProvider item){return item.Available;})??providers[0];
         details.ShowProvider(provider);details.Show();details.WindowState=FormWindowState.Normal;details.Activate();
     }
@@ -770,7 +848,7 @@ class Program {
                 var text=new StringBuilder();
                 foreach(var provider in ReadAll()) {
                     var data=provider.Snapshot;
-                    text.AppendLine(provider.Key+": available="+provider.Available+" weekly_remaining="+(data!=null&&data.Remaining.HasValue?data.Remaining.Value.ToString("0.##",CultureInfo.InvariantCulture):"unknown")+" windows="+(data==null?0:data.Windows.Count)+(provider.Error!=null?" error="+provider.Error:""));
+                    text.AppendLine(provider.Key+": available="+provider.Available+" weekly_remaining="+(data!=null&&data.Remaining.HasValue?data.Remaining.Value.ToString("0.##",CultureInfo.InvariantCulture):"unknown")+" windows="+(data==null?0:data.Windows.Count)+(data!=null&&data.Fable!=null?" fable_remaining="+data.Fable.Remaining.ToString("0.##",CultureInfo.InvariantCulture):"")+(provider.Error!=null?" error="+provider.Error:""));
                 }
                 File.WriteAllText(args[1]+".txt",text.ToString());Environment.ExitCode=0;
             }
